@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Xingchao</AssemblyName>
+    <RootNamespace>DshWhale</RootNamespace>
+    <ApplicationIcon>whale.ico</ApplicationIcon>
+    <Product>星潮 · 桌宠</Product>
+    <Version>1.0.0</Version>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup><Using Remove="System.Windows.Forms;System.Drawing"/><Resource Include="tide.png;classic.path;rice.png;book.png;plush.png;neon.png;ceramic.png;lagoon.png"/><None Update="LobeIcons-LICENSE.txt" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
+</Project>

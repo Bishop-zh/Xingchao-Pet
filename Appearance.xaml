@@ -1,0 +1,42 @@
+<Window x:Class="DshWhale.Appearance"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="星潮 · 外观设置" Width="346" SizeToContent="Height" ResizeMode="NoResize"
+ FontFamily="Microsoft YaHei UI" FontSize="13" Background="#F6F9FF" Foreground="#183153" ShowInTaskbar="False">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="#25539C"/><Setter Property="Background" Value="#E6EFFF"/>
+   <Setter Property="Height" Value="34"/><Setter Property="Padding" Value="14,0"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Button"><Border Name="Bg" CornerRadius="8" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+     <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+    </Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bg" Property="Opacity" Value=".8"/></Trigger></ControlTemplate.Triggers></ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="Slider"><Setter Property="IsSnapToTickEnabled" Value="True"/><Setter Property="IsMoveToPointEnabled" Value="True"/><Setter Property="TickFrequency" Value="5"/><Setter Property="Margin" Value="0,8,0,0"/></Style>
+ </Window.Resources>
+ <StackPanel Margin="20">
+  <TextBlock FontSize="18" FontWeight="SemiBold" Text="外观设置"/>
+  <TextBlock Margin="0,5,0,16" FontSize="12" Foreground="#526C8A" Text="按住 Ctrl 滚动鼠标，也能调整整体大小。"/>
+  <Border Background="White" BorderBrush="#DDE7F5" BorderThickness="1" CornerRadius="13" Padding="15,14">
+   <StackPanel>
+    <DockPanel><TextBlock Text="整体缩放"/><TextBlock Name="ZoomValue" TextAlignment="Right" Foreground="#2359BD"/></DockPanel>
+    <Slider Name="ZoomSize" Minimum="60" Maximum="200" AutomationProperties.Name="整体缩放"/>
+    <DockPanel Margin="0,15,0,0"><TextBlock Text="桌宠大小"/><TextBlock Name="PetValue" TextAlignment="Right" Foreground="#2359BD"/></DockPanel>
+    <Slider Name="PetSize" Minimum="100" Maximum="360" TickFrequency="10" AutomationProperties.Name="桌宠大小"/>
+    <DockPanel Margin="0,17,0,0"><TextBlock Text="卡片大小"/><TextBlock Name="CardValue" TextAlignment="Right" Foreground="#2359BD"/></DockPanel>
+    <Slider Name="CardScale" Minimum="75" Maximum="140" AutomationProperties.Name="卡片大小"/>
+    <Separator Margin="0,15,0,12" Background="#DBE7F4"/>
+    <DockPanel><TextBlock Text="卡片位置" VerticalAlignment="Center"/><ComboBox Name="Placement" MinWidth="122" HorizontalAlignment="Right" Padding="8,4">
+     <ComboBoxItem Content="下方"/><ComboBoxItem Content="左侧"/><ComboBoxItem Content="右侧"/>
+    </ComboBox></DockPanel>
+    <CheckBox Margin="0,15,0,1" Name="ShowCard" Content="显示信息卡片" VerticalContentAlignment="Center"/>
+   </StackPanel>
+  </Border>
+  <DockPanel Margin="0,18,0,0" LastChildFill="False">
+   <Button Name="Reset" Content="恢复默认" Background="Transparent" Padding="2,0"/>
+   <Button Name="Save" Content="保存" DockPanel.Dock="Right" Background="#2363D5" Foreground="White" IsDefault="True"/>
+   <Button Content="取消" DockPanel.Dock="Right" Margin="0,0,8,0" IsCancel="True"/>
+  </DockPanel>
+ </StackPanel>
+</Window>
