@@ -15,7 +15,7 @@ static class AccountEditor
         var keys = new Keys(uri.AbsoluteUri,
             string.IsNullOrWhiteSpace(primary) ? original?.Keys.Primary ?? "" : primary.Trim(),
             removeWallet ? "" : string.IsNullOrWhiteSpace(wallet) ? original?.Keys.Wallet ?? "" : wallet.Trim());
-        var result = new Account(original?.Id ?? Guid.NewGuid().ToString("N"), name.Trim(), keys);
+        var result = new Account(original?.Id ?? Guid.NewGuid().ToString("N"), name.Trim(), keys, original?.Visible ?? true);
         Usage.ValidateAccounts([result]);
         return result;
     }
@@ -53,7 +53,7 @@ sealed class QuerySettings : Window
         var root = new DockPanel { Margin = new Thickness(22) }; Content = root;
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
         heading.Children.Add(Text("同时关注每一份额度", 22));
-        heading.Children.Add(Text($"每条配置独立填写中转站地址和 Key，最多 {Usage.MaxAccounts} 条。卡片同时显示，每 3 分钟刷新。"));
+        heading.Children.Add(Text($"勾选左侧条目即可选择显示哪些额度（立即保存，无需重新验证）。最多 {Usage.MaxAccounts} 条；未勾选的条目保留配置，暂停自动查询。"));
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
         var columns = new Grid(); columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(215) }); columns.ColumnDefinitions.Add(new ColumnDefinition()); root.Children.Add(columns);
         var left = new DockPanel { Margin = new Thickness(0, 0, 18, 0) }; columns.Children.Add(left);
@@ -88,10 +88,26 @@ sealed class QuerySettings : Window
         list.Items.Clear();
         foreach (var account in accounts)
         {
-            var item = new StackPanel { Margin = new Thickness(4, 7, 4, 7), Width = 164 };
+            var item = new StackPanel { Margin = new Thickness(0, 1, 0, 1), Width = 140 };
             item.Children.Add(new TextBlock { Text = account.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             item.Children.Add(new TextBlock { Text = new Uri(account.Keys.Endpoint).Host, FontSize = 10, Foreground = Brushes.SlateGray, TextTrimming = TextTrimming.CharacterEllipsis });
-            list.Items.Add(item);
+            var row = new DockPanel { Margin = new Thickness(3, 7, 2, 7) };
+            var check = new CheckBox { IsChecked = account.Visible, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), ToolTip = "勾选显示；取消后保留配置并暂停自动查询" };
+            row.Children.Add(check); row.Children.Add(item);
+            check.Click += (_, _) =>
+            {
+                if (busy || damaged) return;
+                var next = accounts.Select(a => a.Id == account.Id ? a with { Visible = check.IsChecked == true } : a).ToArray();
+                try
+                {
+                    pet.CommitAccounts(next); accounts.Clear(); accounts.AddRange(next);
+                    if (selected != null) selected = accounts.First(a => a.Id == selected.Id);
+                    message.Text = "已保存显示选择。未显示的条目不再自动查询，正在进行的请求可能仍会完成。";
+                    pet.RefreshVisible();
+                }
+                catch { check.IsChecked = accounts.First(a => a.Id == account.Id).Visible; message.Text = "显示选择保存失败，原配置未改动。"; }
+            };
+            list.Items.Add(row);
         }
         list.SelectedIndex = index;
     }
@@ -161,5 +177,15 @@ sealed class QuerySettings : Window
         if (name.Text != accounts[2].Name || endpoint.Text != accounts[2].Keys.Endpoint || primary.Password.Length != 0 || wallet.Password.Length != 0 || !up.IsEnabled || down.IsEnabled) return false;
         list.SelectedIndex = -1;
         return name.Text == "" && endpoint.Text == "" && primary.Password.Length == 0 && !delete.IsEnabled && accounts.Count == 3;
+    }
+    internal bool CheckVisibilityBindings()
+    {
+        list.SelectedIndex = 1;
+        name.Text = "未保存编辑";
+        var check = (CheckBox)((DockPanel)list.Items[0]).Children[0];
+        check.IsChecked = false; check.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (accounts[0].Visible || Usage.Load()[0].Visible || name.Text != "未保存编辑" || list.SelectedIndex != 1) return false;
+        check.IsChecked = true; check.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        return accounts[0].Visible && Usage.Load()[0].Visible;
     }
 }

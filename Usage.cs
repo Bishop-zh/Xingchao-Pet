@@ -7,12 +7,12 @@ using System.Text;
 
 namespace DshWhale;
 
-record Reading(string Label, string Main, string Hint, string Detail, double? Fraction = null, bool Warn = false, decimal? Wallet = null);
+record Reading(string Label, string Main, string Hint, string Detail, double? Fraction = null, bool Warn = false, decimal? Wallet = null, string Unit = "USD");
 record Keys(string Endpoint, string Primary, string Wallet = "")
 {
     public override string ToString() => "[private settings]";
 }
-record Account(string Id, string Name, Keys Keys)
+record Account(string Id, string Name, Keys Keys, bool Visible = true)
 {
     public override string ToString() => "[private account]";
 }
@@ -58,7 +58,7 @@ static class Usage
     public static void Save(Account[] accounts)
     {
         ValidateAccounts(accounts);
-        var raw = JsonSerializer.SerializeToUtf8Bytes(new AccountSettings(2, accounts));
+        var raw = JsonSerializer.SerializeToUtf8Bytes(new AccountSettings(3, accounts));
         try
         {
             var cipher = ProtectedData.Protect(raw, Binding, DataProtectionScope.CurrentUser);
@@ -74,7 +74,7 @@ static class Usage
         using var doc = JsonDocument.Parse(raw);
         if (doc.RootElement.TryGetProperty("Version", out var version))
         {
-            if (version.GetInt32() != 2) throw new InvalidOperationException("不支持此配置版本");
+            if (version.GetInt32() is not (2 or 3)) throw new InvalidOperationException("不支持此配置版本");
             var settings = JsonSerializer.Deserialize<AccountSettings>(raw) ?? throw new JsonException();
             return ValidateAccounts(settings.Accounts ?? throw new JsonException());
         }
@@ -96,6 +96,7 @@ static class Usage
         {
             var other = await Read(endpoint, keys.Wallet, cancellation, client ?? Http);
             if (other.Wallet is not decimal amount) throw new InvalidOperationException("第二把 Key 未返回钱包余额");
+            if (other.Unit != current.Unit) throw new InvalidOperationException("钱包与 Key 币种不一致");
             return Combine(current, amount);
         }
         catch (Exception e) when (!cancellation.IsCancellationRequested)
@@ -113,7 +114,7 @@ static class Usage
             "Key 状态" => "Key  " + current.Main,
             _ => current.Label + "  " + current.Main
         };
-        return new("账户总余额", Money(wallet), keyInfo, "账户总余额 " + Money(wallet) + "\n" + current.Detail, current.Fraction, wallet <= 0 || current.Warn, wallet);
+        return new("账户总余额", FormatMoney(wallet, current.Unit), keyInfo, "账户总余额 " + FormatMoney(wallet, current.Unit) + "\n" + current.Detail, current.Fraction, wallet <= 0 || current.Warn, wallet, current.Unit);
     }
     public static void ValidateKey(string key)
     {
@@ -136,18 +137,26 @@ static class Usage
     }
     static JsonElement Field(this JsonElement j, string field) => j.ValueKind == JsonValueKind.Object && j.TryGetProperty(field, out var child) ? child : default;
     static decimal? Num(this JsonElement j, string n) => decimal.TryParse(j.Field(n).ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
-    static string Money(decimal v) => "$" + v.ToString(Math.Abs(v) < 1 && v != 0 ? "0.00####" : "#,0.00", CultureInfo.InvariantCulture);
+    static string FormatMoney(decimal v, string unit) => (unit == "CNY" ? "¥" : "$") + v.ToString(Math.Abs(v) < 1 && v != 0 ? "0.00####" : "#,0.00", CultureInfo.InvariantCulture);
     public static Reading Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var j = doc.RootElement;
         if (j.Field("data").ValueKind == JsonValueKind.Object) j = j.Field("data");
         string mode = j.Field("mode").ToString(), status = j.Field("status").ToString();
-        if (j.Field("isValid").ValueKind == JsonValueKind.False) throw new InvalidOperationException("此 Key 已停用");
+        if (j.Field("isValid").ValueKind == JsonValueKind.False || j.Field("is_active").ValueKind == JsonValueKind.False) throw new InvalidOperationException("此 Key 已停用");
         var q = j.Field("quota");
         var wallet = j.Num("balance");
-        Reading Result(Reading key) => wallet is decimal b ? Combine(key, b) : key;
-        if (q.Field("unit").ToString() is not ("" or "USD") || j.Field("unit").ToString() is not ("" or "USD")) throw new InvalidOperationException("未知额度单位");
+        string rootUnit = j.Field("unit").ToString(), quotaUnit = q.Field("unit").ToString();
+        if (rootUnit is not ("" or "USD" or "CNY") || quotaUnit is not ("" or "USD" or "CNY") ||
+            rootUnit != "" && quotaUnit != "" && rootUnit != quotaUnit) throw new InvalidOperationException("未知或不一致的额度单位");
+        string unit = rootUnit != "" ? rootUnit : quotaUnit != "" ? quotaUnit : "USD";
+        string Money(decimal amount) => FormatMoney(amount, unit);
+        Reading Result(Reading key) => wallet is decimal b ? Combine(key with { Unit = unit }, b) : key with { Unit = unit };
+        // ICE's documented balance endpoint uses CNY and optional monthly daily limits.
+        string planType = j.Field("plan_type").ToString();
+        if (planType.StartsWith("monthly_", StringComparison.Ordinal) && j.Num("daily_remaining") is decimal daily && j.Num("daily_limit") is > 0 and var dailyLimit)
+            return Result(new("今日套餐剩余", Money(daily), "每日上限 " + Money(dailyLimit), "每日剩余 " + Money(daily) + " / " + Money(dailyLimit), Math.Clamp((double)(daily / dailyLimit), 0, 1), daily <= 0));
         decimal? limit = q.Num("limit"), used = q.Num("used");
         var windows = new List<(string Name, decimal Left, decimal Limit)>();
         if (j.Field("rate_limits").ValueKind == JsonValueKind.Array)
@@ -179,15 +188,15 @@ static class Usage
         if (wallet is decimal value)
         {
             var info = mode == "unrestricted" ? "Key 无单独上限" : "未返回 Key 限额";
-            return new("账户总余额", Money(value), info, "钱包余额 " + Money(value) + "\n" + info, null, value <= 0, value);
+            return new("账户总余额", Money(value), info, "钱包余额 " + Money(value) + "\n" + info, null, value <= 0, value, unit);
         }
         if (mode == "unrestricted" && (j.Field("subscription").ValueKind == JsonValueKind.Object || j.Num("remaining") != null))
         {
             var plan = j.Num("remaining");
             string amount = plan is >= 0 ? Money(plan.Value) : "无单独上限";
-            return new("套餐剩余", amount, "未返回钱包余额", "套餐可用额度 " + amount, null, plan == 0);
+            return new("套餐剩余", amount, "未返回钱包余额", "套餐可用额度 " + amount, null, plan == 0, Unit: unit);
         }
-        if (mode == "quota_limited" && expired) return new("Key 状态", "已过期", "请更换 Key", "Key 已过期", null, true);
+        if (mode == "quota_limited" && expired) return new("Key 状态", "已过期", "请更换 Key", "Key 已过期", null, true, Unit: unit);
         throw new InvalidOperationException("未返回钱包或 Key 额度");
     }
     public static string Error(Exception e) => e switch

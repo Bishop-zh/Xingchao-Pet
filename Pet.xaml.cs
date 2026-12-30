@@ -20,6 +20,7 @@ public partial class Pet : Window
     public static int Main(string[] args)
     {
         System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
+        if (args.Contains("--import-stdin")) return AccountImport.Run().GetAwaiter().GetResult();
         if (args.Contains("--desktop-test")) return TestWindows();
         if (args.Contains("--test")) { int test = Tests.Run(); return test == 0 ? TestSkins() : test; }
         if (args.Contains("--smoke")) return SmokeTest();
@@ -89,7 +90,7 @@ public partial class Pet : Window
         var color = Paint(r.Warn ? (skin.Light ? "#D6481F" : "#FFAA64") : skin.Accent);
         Dot.Fill = Fill.Background = color;
         Track.Visibility = r.Fraction.HasValue ? Visibility.Visible : Visibility.Hidden;
-        Amount.FontSize = r.Main.StartsWith("$") || r.Main.Contains(':') ? 22 : 17;
+        Amount.FontSize = r.Main.StartsWith("$") || r.Main.StartsWith("¥") || r.Main.Contains(':') ? 22 : 17;
         Fill.Width = Track.Width * (r.Fraction ?? 0);
         Hint.ToolTip = Amount.ToolTip = r.Detail + (clock.IsEnabled || !File.Exists(Usage.Vault) ? "" : "\n点击刷新 · 右键菜单");
     }
@@ -106,7 +107,7 @@ public partial class Pet : Window
             return;
         }
         if (balances.Count == 0) { ShowClock(); return; }
-        await Task.WhenAll(balances.Select(RefreshOne).ToArray());
+        await Task.WhenAll(balances.Where(b => b.Account.Visible).Select(RefreshOne).ToArray());
     }
     void RefreshClick(object s, RoutedEventArgs e) { if ((accountsLoaded && balances.Count == 0) || !File.Exists(Usage.Vault)) Configure(); else _ = Refresh(); }
     void AmountClick(object s, MouseButtonEventArgs e) => RefreshClick(s, e);
@@ -127,4 +128,5 @@ public partial class Pet : Window
         Usage.Save(accounts);
         LoadAccounts(accounts, verifiedId, reading);
     }
+    internal void RefreshVisible() { if (!previewOnly) _ = Refresh(); }
 }

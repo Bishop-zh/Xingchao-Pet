@@ -11,7 +11,7 @@
     <RootNamespace>DshWhale</RootNamespace>
     <ApplicationIcon>whale.ico</ApplicationIcon>
     <Product>星潮 · 桌宠</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>

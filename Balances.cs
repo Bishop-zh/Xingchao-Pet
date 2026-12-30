@@ -9,7 +9,8 @@ namespace DshWhale;
 // never write into a replacement configuration after an edit or deletion.
 sealed class BalanceState(Account account)
 {
-    public Account Account { get; } = account;
+    public Account Account { get; private set; } = account;
+    public void UpdateVisibility(bool visible) => Account = Account with { Visible = visible };
     public Reading? Last { get; private set; }
     public Reading Display { get; private set; } = new("等待查询", "—", "每 3 分钟自动刷新", "点击此卡片刷新");
     public string Stamp { get; private set; } = "";
@@ -29,7 +30,7 @@ sealed class BalanceState(Account account)
     }
     public async Task Refresh(Func<Keys, CancellationToken, Task<Reading>> fetch, Action changed)
     {
-        if (!Active || Busy) return;
+        if (!Active || Busy || !Account.Visible) return;
         Busy = true;
         if (Last == null) Display = new("正在查询", "…", "正在连接查询接口", "此条目正在刷新");
         changed();
@@ -62,7 +63,8 @@ public partial class Pet
         balances.Clear();
         foreach (var account in accounts)
         {
-            var state = previous.Remove(account.Id, out var old) && old.Account == account && account.Id != verifiedId ? old : new BalanceState(account);
+            var state = previous.Remove(account.Id, out var old) && old.Account with { Visible = account.Visible } == account && account.Id != verifiedId ? old : new BalanceState(account);
+            state.UpdateVisibility(account.Visible);
             if (old != null && old != state) old.Stop();
             if (account.Id == verifiedId && verified != null) state.Seed(verified);
             balances.Add(state);
@@ -70,12 +72,13 @@ public partial class Pet
         foreach (var old in previous.Values) old.Stop();
         accountsLoaded = true;
         tiles.Clear(); BalanceTiles.Children.Clear();
-        foreach (var state in balances) AddTile(state);
-        AccountScroll.Visibility = balances.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        SingleCard.Visibility = balances.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
-        Card.Width = balances.Count > 0 ? 246 : 166;
-        Card.Height = balances.Count > 0 ? Math.Min(4, balances.Count) * 87 + 9 : 68;
-        if (balances.Count > 0) clock.Stop();
+        foreach (var state in balances.Where(b => b.Account.Visible)) AddTile(state);
+        int count = tiles.Count;
+        AccountScroll.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SingleCard.Visibility = count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        Card.Width = count > 0 ? 246 : 166;
+        Card.Height = count > 0 ? Math.Min(4, count) * 87 + 9 : 68;
+        if (count > 0) clock.Stop();
         else ShowClock();
         ApplyLayout(layout, true); DrawBalances();
     }
@@ -108,7 +111,8 @@ public partial class Pet
     {
         foreach (var state in balances)
         {
-            var tile = tiles[state.Account.Id]; var r = state.Display;
+            if (!tiles.TryGetValue(state.Account.Id, out var tile)) continue;
+            var r = state.Display;
             tile.Card.Background = new LinearGradientBrush(Paint(skin.From).Color, Paint(skin.To).Color, 22);
             tile.Card.BorderBrush = Paint(skin.Light ? "#F4FFFFFF" : "#85A4CAFA");
             tile.Card.CornerRadius = new CornerRadius(skin.Id == "neon" ? 8 : 14);
@@ -123,9 +127,57 @@ public partial class Pet
             tile.Rail.Visibility = tile.Fill.Visibility = r.Fraction.HasValue ? Visibility.Visible : Visibility.Hidden;
             tile.Card.ToolTip = state.Account.Name + " · " + new Uri(state.Account.Keys.Endpoint).Host + "\n" + r.Detail + "\n点击刷新此条目 · 右键管理查询";
         }
-        if (balances.Count > 0) Title = $"星潮 · {balances.Count} 项额度";
-        Sync.IsEnabled = balances.Count == 0 || balances.Any(b => !b.Busy);
+        if (tiles.Count > 0) Title = $"星潮 · {tiles.Count} / {balances.Count} 项额度";
+        Sync.IsEnabled = tiles.Count == 0 || balances.Any(b => b.Account.Visible && !b.Busy);
     }
 
     async Task RefreshOne(BalanceState state) => await state.Refresh((keys, token) => Usage.Fetch(keys, cancellation: token), DrawBalances);
+
+    internal void SetAccountVisibility(string? id, bool visible, bool only = false)
+    {
+        var next = balances.Select(b => b.Account with { Visible = id == null || b.Account.Id == id ? visible : only ? false : b.Account.Visible }).ToArray();
+        CommitAccounts(next);
+        RefreshVisible();
+    }
+    void DisplayMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (e.Source != DisplayAccounts) return;
+        DisplayAccounts.Items.Clear();
+        void ActionItem(string title, Action action)
+        {
+            var item = new MenuItem { Header = title };
+            item.Click += (_, _) =>
+            {
+                try { action(); }
+                catch { MessageBox.Show("显示选择未能保存，请检查设置目录权限。", "星潮"); }
+            };
+            DisplayAccounts.Items.Add(item);
+        }
+        if (!accountsLoaded || balances.Count == 0) { ActionItem("添加额度查询…", Configure); return; }
+        if (settings != null) { ActionItem("请在已打开的设置中选择显示条目…", () => settings.Activate()); return; }
+        ActionItem("显示全部", () => SetAccountVisibility(null, true));
+        ActionItem("全部隐藏，显示时钟", () => SetAccountVisibility(null, false));
+        var only = new MenuItem { Header = "仅显示一项" };
+        foreach (var state in balances)
+        {
+            var entry = new MenuItem { Header = state.Account.Name.Replace("_", "__") };
+            entry.Click += (_, _) =>
+            {
+                try { SetAccountVisibility(state.Account.Id, true, true); }
+                catch { MessageBox.Show("显示选择未能保存。", "星潮"); }
+            };
+            only.Items.Add(entry);
+        }
+        DisplayAccounts.Items.Add(only); DisplayAccounts.Items.Add(new Separator());
+        foreach (var state in balances)
+        {
+            var item = new MenuItem { Header = state.Account.Name.Replace("_", "__"), IsCheckable = true, IsChecked = state.Account.Visible, StaysOpenOnClick = true };
+            item.Click += (_, _) =>
+            {
+                try { SetAccountVisibility(state.Account.Id, item.IsChecked); }
+                catch { item.IsChecked = state.Account.Visible; MessageBox.Show("显示选择未能保存。", "星潮"); }
+            };
+            DisplayAccounts.Items.Add(item);
+        }
+    }
 }

@@ -17,7 +17,8 @@
     <MenuItem x:Name="ToggleCard" Header="显示信息卡片" IsCheckable="True" IsChecked="True" Click="ToggleCardClick"/>
     <Separator/>
     <MenuItem Name="Sync" Header="立即刷新" Click="RefreshClick"/>
-    <MenuItem Header="余额查询设置…" Click="SettingsClick"/>
+     <MenuItem Header="余额查询设置…" Click="SettingsClick"/>
+     <MenuItem x:Name="DisplayAccounts" Header="选择显示的站点 / Key" SubmenuOpened="DisplayMenuOpened"/>
     <MenuItem x:Name="DshMenu" Header="打开 DeepSeek Harness" Click="LaunchClick"/>
     <Separator/>
     <MenuItem Header="窗口置顶" IsCheckable="True" IsChecked="True" Click="PinClick"/>
