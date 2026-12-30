@@ -132,6 +132,7 @@ public partial class Pet
         Add("移回屏幕右下角", () => ResetLocation(this, new()));
         menu.Items.Add(new Forms.ToolStripSeparator());
         Add("刷新余额", () => RefreshClick(this, new()));
+        Add("余额查询设置…", Configure);
         if (File.Exists(Dsh)) Add("打开 DeepSeek Harness", Launch);
         Add("退出星潮", Close);
         tray = new Forms.NotifyIcon { Icon = whale, Text = "星潮 · 桌宠", ContextMenuStrip = menu, Visible = true };
@@ -146,6 +147,7 @@ public partial class Pet
         Closed += (_, _) =>
         {
             closing = true; timer.Stop(); clock.Stop();
+            foreach (var state in balances) state.Stop();
             SystemEvents.DisplaySettingsChanged -= MonitorChanged; SystemEvents.UserPreferenceChanged -= MonitorChanged;
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             menu?.Dispose(); whale?.Dispose();
@@ -157,7 +159,7 @@ public partial class Pet
         MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount == 2) { _ = Refresh(); return; }
-            if (Amount.IsMouseOver || e.ButtonState != MouseButtonState.Pressed) return;
+            if (Amount.IsMouseOver || AccountScroll.IsMouseOver || e.ButtonState != MouseButtonState.Pressed) return;
             var p = Forms.Cursor.Position; var r = BoundsNow(); grabX = (p.X - r.X) / (double)r.Width; grabY = (p.Y - r.Y) / (double)r.Height;
             dragging = CaptureMouse(); e.Handled = true;
         };

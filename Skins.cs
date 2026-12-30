@@ -65,6 +65,7 @@ public partial class Pet
         Amount.FontFamily = new FontFamily(t.Id == "neon" ? "Consolas, Microsoft YaHei UI" : "Segoe UI Variable Display, Microsoft YaHei UI");
         Rail.Background = Paint(t.Light ? "#20053563" : "#30BDD4FF");
         if (displayed != null) Draw(displayed);
+        DrawBalances();
     }
     static int TestSkins()
     {
@@ -84,7 +85,9 @@ public partial class Pet
                 if (next.skin.Id != first.skin.Id) return 12;
                 next.Close();
             }
-            int rc = CheckAppearance(first); first.Close(); return rc;
+            int rc = CheckAppearance(first);
+            if (rc == 0) rc = CheckAccounts(first);
+            first.Close(); return rc;
         }
         finally { File.Delete(Pref); Directory.Delete(Usage.Home); }
     }

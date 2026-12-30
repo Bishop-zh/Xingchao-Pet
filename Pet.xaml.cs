@@ -14,10 +14,7 @@ public partial class Pet : Window
     static readonly string EventName = @"Local\XingchaoPet_Show_v1";
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMinutes(3) };
     readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
-    bool refreshing;
     Window? settings;
-    int revision;
-    Reading? last;
     string stamp = "";
     [STAThread]
     public static int Main(string[] args)
@@ -32,6 +29,8 @@ public partial class Pet : Window
             var w = new Pet(true); w.Left = -10000; w.Top = -10000; w.Show();
             w.Measure(new Size(w.Width, w.Height)); w.Arrange(new Rect(0, 0, w.Width, w.Height)); w.UpdateLayout();
             w.ApplyLayout(new()); w.Draw(Unbound); w.UpdateLayout(); Preview.Save(w, "onboarding.png");
+            w.PreviewAccounts();
+            w.LoadAccounts([]);
             w.PreviewAll(); w.Close();
             return 0;
         }
@@ -61,7 +60,7 @@ public partial class Pet : Window
     }
     void ShowClock()
     {
-        last = null; stamp = ""; Title = "星潮 · 桌宠"; Draw(Unbound); clock.Start();
+        stamp = ""; Title = "星潮 · 桌宠"; Draw(Unbound); clock.Start();
     }
     public Pet(bool preview = false)
     {
@@ -96,31 +95,20 @@ public partial class Pet : Window
     }
     async Task Refresh()
     {
-        if (refreshing) return;
-        if (!File.Exists(Usage.Vault))
-        {
-            ShowClock(); return;
-        }
-        clock.Stop();
-        refreshing = true; Sync.IsEnabled = false;
-        int current = revision;
         try
         {
-            if (last == null) Amount.Text = "正在查询";
-            var r = await Usage.Fetch(Usage.Load());
-            if (current == revision) Success(r);
+            if (!accountsLoaded) LoadAccounts(File.Exists(Usage.Vault) ? Usage.Load() : []);
         }
         catch (Exception e)
         {
-            if (current != revision) return;
-            string msg = Usage.Error(e);
-            if (last != null) Draw(last with { Label = "上次读数", Hint = msg, Warn = true, Detail = msg + " · 上次成功 " + stamp + "\n" + last.Detail });
-            else Draw(new("未获取额度", "查询失败", msg, msg + "，请检查绑定", null, true));
+            clock.Stop();
+            Draw(new("配置读取失败", "请检查设置", Usage.Error(e), "右键打开余额查询设置以恢复", null, true));
+            return;
         }
-        finally { refreshing = false; Sync.IsEnabled = true; }
+        if (balances.Count == 0) { ShowClock(); return; }
+        await Task.WhenAll(balances.Select(RefreshOne).ToArray());
     }
-    void Success(Reading r) { clock.Stop(); Title = "星潮 · " + r.Label; stamp = DateTime.Now.ToString("HH:mm"); last = r; Draw(r); }
-    void RefreshClick(object s, RoutedEventArgs e) { if (!File.Exists(Usage.Vault)) Configure(); else _ = Refresh(); }
+    void RefreshClick(object s, RoutedEventArgs e) { if ((accountsLoaded && balances.Count == 0) || !File.Exists(Usage.Vault)) Configure(); else _ = Refresh(); }
     void AmountClick(object s, MouseButtonEventArgs e) => RefreshClick(s, e);
     void SettingsClick(object s, RoutedEventArgs e) => Configure();
     void LaunchClick(object s, RoutedEventArgs e) => Launch();
@@ -129,74 +117,14 @@ public partial class Pet : Window
     public void Configure()
     {
         if (settings != null) { settings.Activate(); return; }
-        var dialog = new Window
-        {
-            Title = "星潮  ·  余额查询",
-            Width = 440,
-            SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
-            Owner = this,
-            ShowInTaskbar = true,
-            Background = Brushes.White,
-            FontFamily = FontFamily,
-            Foreground = new SolidColorBrush(Color.FromRgb(24, 47, 76))
-        };
+        var dialog = new QuerySettings(this);
         settings = dialog;
-        var stack = new StackPanel { Margin = new Thickness(25, 21, 25, 20) }; dialog.Content = stack;
-        TextBlock Line(string msg, int size, int margin)
-        {
-            var t = new TextBlock { Text = msg, FontSize = size, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, margin, 0, 0) };
-            stack.Children.Add(t); return t;
-        }
-        Line("余额查询（可选）", 20, 0).FontWeight = FontWeights.Bold;
-        Line("不配置时显示本地时钟。绑定后每 3 分钟刷新一次。", 13, 8);
-        Line("完整查询地址（HTTPS GET）", 13, 16).FontWeight = FontWeights.SemiBold;
-        var endpoint = new TextBox { Height = 36, Padding = new Thickness(9, 7, 9, 4), MaxLength = 2048, FontSize = 14, Margin = new Thickness(0, 6, 0, 0) };
-        stack.Children.Add(endpoint);
-        if (File.Exists(Usage.Vault))
-        {
-            try { endpoint.Text = Usage.Load().Endpoint; } catch { /* Allow rebinding a damaged settings file. */ }
-        }
-        Line("API Key（每次保存都需重新填写）", 13, 14).FontWeight = FontWeights.SemiBold;
-        var key = new PasswordBox { Height = 36, Padding = new Thickness(9, 7, 9, 4), MaxLength = 4096, FontSize = 14, Margin = new Thickness(0, 6, 0, 0) };
-        stack.Children.Add(key);
-        Line("钱包查询 Key（可选）", 13, 14).FontWeight = FontWeights.SemiBold;
-        var wallet = new PasswordBox { Height = 36, Padding = new Thickness(9, 7, 9, 4), MaxLength = 4096, FontSize = 14, Margin = new Thickness(0, 6, 0, 0) };
-        stack.Children.Add(wallet);
-        Line("先用当前 Key 查询。若只返回 Key 额度，可在第二栏填写同一账户下已有的、能返回钱包余额的 Key。留空不使用第二把 Key。", 12, 8);
-        var msg = Line("请确认地址可信，建议使用只读密钥。", 12, 8);
-        Line("密钥仅发往上方地址，不跟随重定向。验证成功后，地址和密钥将使用当前 Windows 账户加密保存。", 12, 12).Foreground = Brushes.SlateGray;
-        var row = new DockPanel { Margin = new Thickness(0, 20, 0, 0), LastChildFill = false }; stack.Children.Add(row);
-        var submit = new Button { Content = "验证并保存", IsDefault = true, Width = 124, Height = 36, Foreground = Brushes.White, Background = Brushes.RoyalBlue, BorderThickness = new Thickness(0) };
-        DockPanel.SetDock(submit, Dock.Right); row.Children.Add(submit);
-        var forget = new Button { Content = "解除绑定", Width = 88, Height = 36, Visibility = File.Exists(Usage.Vault) ? Visibility.Visible : Visibility.Collapsed };
-        row.Children.Add(forget);
-        forget.Click += (_, _) =>
-        {
-            try { File.Delete(Usage.Vault + ".new"); File.Delete(Usage.Vault); revision++; ShowClock(); dialog.Close(); }
-            catch { msg.Text = "无法移除绑定，请检查文件权限。"; }
-        };
-        submit.Click += async (_, _) =>
-        {
-            if (!submit.IsEnabled) return;
-            var value = key.Password.Trim();
-            submit.IsEnabled = forget.IsEnabled = wallet.IsEnabled = key.IsEnabled = endpoint.IsEnabled = false; msg.Text = "正在验证查询接口…";
-            try
-            {
-                var pair = new Keys(endpoint.Text.Trim(), value, wallet.Password.Trim());
-                var r = await Usage.Fetch(pair, true);
-                if (settings != dialog) return;
-                Usage.Save(pair); revision++; Success(r); dialog.Close();
-            }
-            catch (Exception ex)
-            {
-                msg.Text = Usage.Error(ex) + "，未保存。"; msg.Foreground = Brushes.IndianRed;
-                submit.IsEnabled = forget.IsEnabled = wallet.IsEnabled = key.IsEnabled = endpoint.IsEnabled = true;
-            }
-        };
-        dialog.Closed += (_, _) => { key.Clear(); wallet.Clear(); settings = null; };
-        dialog.ContentRendered += (_, _) => { if (endpoint.Text.Length == 0) endpoint.Focus(); else key.Focus(); };
+        dialog.Closed += (_, _) => settings = null;
         dialog.Show();
+    }
+    internal void CommitAccounts(Account[] accounts, string? verifiedId = null, Reading? reading = null)
+    {
+        Usage.Save(accounts);
+        LoadAccounts(accounts, verifiedId, reading);
     }
 }

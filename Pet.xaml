@@ -29,8 +29,12 @@
   <Grid Name="Mascot" Cursor="SizeAll" ToolTip="拖动移动 · 右键设置 · 滚轮换肤 · Ctrl + 滚轮缩放">
    <Image Name="Art" RenderOptions.BitmapScalingMode="HighQuality" Stretch="Uniform"/>
   </Grid>
-  <Grid Name="Card" Width="166" Height="68">
-   <Grid.LayoutTransform><ScaleTransform x:Name="CardZoom"/></Grid.LayoutTransform>
+   <Grid Name="Card" Width="166" Height="68">
+    <Grid.LayoutTransform><ScaleTransform x:Name="CardZoom"/></Grid.LayoutTransform>
+    <ScrollViewer Name="AccountScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PanningMode="VerticalOnly">
+     <StackPanel Name="BalanceTiles"/>
+    </ScrollViewer>
+    <Grid Name="SingleCard" Width="166" Height="68">
    <Border Name="PanelBg" CornerRadius="16" BorderThickness="1">
     <Border.Effect><DropShadowEffect BlurRadius="12" ShadowDepth="2" Color="#061630" Opacity=".31"/></Border.Effect>
    </Border>
@@ -51,6 +55,7 @@
     <Grid Name="Track" Width="140" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,56,0,0" Height="2">
      <Border Name="Rail" CornerRadius="1"/>
      <Border Name="Fill" CornerRadius="1" HorizontalAlignment="Left" Width="0"/>
+    </Grid>
     </Grid>
    </Grid>
   </Grid>

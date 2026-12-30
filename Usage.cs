@@ -12,8 +12,17 @@ record Keys(string Endpoint, string Primary, string Wallet = "")
 {
     public override string ToString() => "[private settings]";
 }
+record Account(string Id, string Name, Keys Keys)
+{
+    public override string ToString() => "[private account]";
+}
+record AccountSettings(int Version, Account[] Accounts)
+{
+    public override string ToString() => "[private settings]";
+}
 static class Usage
 {
+    public const int MaxAccounts = 24;
     public static readonly string Home = Environment.GetCommandLineArgs().Skip(1).Any(a => a is "--smoke" or "--test" or "--preview" or "--desktop-test")
         ? Path.Combine(Path.GetTempPath(), "XingchaoTest-" + Guid.NewGuid().ToString("N"))
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "XingchaoPet");
@@ -31,35 +40,65 @@ static class Usage
         Timeout = TimeSpan.FromSeconds(14),
         MaxResponseContentBufferSize = 2097152
     };
-    public static void Save(Keys keys)
+    public static Account[] ValidateAccounts(Account[] accounts)
     {
-        var raw = JsonSerializer.SerializeToUtf8Bytes(keys);
+        if (accounts.Length > MaxAccounts || accounts.Select(a => a?.Id).Distinct().Count() != accounts.Length)
+            throw new InvalidOperationException("查询配置过多或重复");
+        foreach (var account in accounts)
+        {
+            if (account == null || string.IsNullOrWhiteSpace(account.Id) || string.IsNullOrWhiteSpace(account.Name) || account.Name.Length > 32 ||
+                account.Name.Any(char.IsControl) || account.Keys == null)
+                throw new InvalidOperationException("请检查配置名称");
+            ValidateEndpoint(account.Keys.Endpoint);
+            ValidateKey(account.Keys.Primary);
+            if (!string.IsNullOrEmpty(account.Keys.Wallet)) ValidateKey(account.Keys.Wallet);
+        }
+        return accounts;
+    }
+    public static void Save(Account[] accounts)
+    {
+        ValidateAccounts(accounts);
+        var raw = JsonSerializer.SerializeToUtf8Bytes(new AccountSettings(2, accounts));
         try
         {
             var cipher = ProtectedData.Protect(raw, Binding, DataProtectionScope.CurrentUser);
+            Directory.CreateDirectory(Home);
             string temp = Vault + ".new";
             File.WriteAllBytes(temp, cipher);
             File.Move(temp, Vault, true);
         }
         finally { CryptographicOperations.ZeroMemory(raw); }
     }
-    public static Keys Load()
+    public static Account[] Decode(byte[] raw)
+    {
+        using var doc = JsonDocument.Parse(raw);
+        if (doc.RootElement.TryGetProperty("Version", out var version))
+        {
+            if (version.GetInt32() != 2) throw new InvalidOperationException("不支持此配置版本");
+            var settings = JsonSerializer.Deserialize<AccountSettings>(raw) ?? throw new JsonException();
+            return ValidateAccounts(settings.Accounts ?? throw new JsonException());
+        }
+        // Keep v1 readable without rewriting the user's vault on startup.
+        var legacy = JsonSerializer.Deserialize<Keys>(raw) ?? throw new JsonException();
+        return ValidateAccounts([new("legacy", "默认账户", legacy)]);
+    }
+    public static Account[] Load()
     {
         var raw = ProtectedData.Unprotect(File.ReadAllBytes(Vault), Binding, DataProtectionScope.CurrentUser);
-        try { return JsonSerializer.Deserialize<Keys>(raw) ?? throw new JsonException(); } finally { CryptographicOperations.ZeroMemory(raw); }
+        try { return Decode(raw); } finally { CryptographicOperations.ZeroMemory(raw); }
     }
-    public static async Task<Reading> Fetch(Keys keys, bool verify = false)
+    public static async Task<Reading> Fetch(Keys keys, bool verify = false, CancellationToken cancellation = default, HttpClient? client = null)
     {
         var endpoint = ValidateEndpoint(keys.Endpoint);
-        var current = await Read(endpoint, keys.Primary);
+        var current = await Read(endpoint, keys.Primary, cancellation, client ?? Http);
         if (current.Wallet != null || string.IsNullOrEmpty(keys.Wallet)) return current;
         try
         {
-            var other = await Read(endpoint, keys.Wallet);
+            var other = await Read(endpoint, keys.Wallet, cancellation, client ?? Http);
             if (other.Wallet is not decimal amount) throw new InvalidOperationException("第二把 Key 未返回钱包余额");
             return Combine(current, amount);
         }
-        catch (Exception e)
+        catch (Exception e) when (!cancellation.IsCancellationRequested)
         {
             if (verify) throw new InvalidOperationException("钱包查询：" + Error(e));
             return current with { Warn = true, Hint = "钱包查询失败", Detail = Error(e) + "\n" + current.Detail };
@@ -76,12 +115,16 @@ static class Usage
         };
         return new("账户总余额", Money(wallet), keyInfo, "账户总余额 " + Money(wallet) + "\n" + current.Detail, current.Fraction, wallet <= 0 || current.Warn, wallet);
     }
-    static async Task<Reading> Read(Uri endpoint, string key)
+    public static void ValidateKey(string key)
     {
-        if (key.Length < 6 || key.Length > 4096 || key.Any(c => c < 33 || c > 126)) throw new InvalidOperationException("请检查 API Key 格式");
+        if (key == null || key.Length < 6 || key.Length > 4096 || key.Any(c => c < 33 || c > 126)) throw new InvalidOperationException("请检查 API Key 格式");
+    }
+    static async Task<Reading> Read(Uri endpoint, string key, CancellationToken cancellation, HttpClient client)
+    {
+        ValidateKey(key);
         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        using var res = await Http.SendAsync(request);
+        using var res = await client.SendAsync(request, cancellation);
         if (!res.IsSuccessStatusCode) throw new InvalidOperationException((int)res.StatusCode switch
         {
             401 => "密钥无效或已失效",
